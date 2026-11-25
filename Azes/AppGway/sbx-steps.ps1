@@ -7,10 +7,10 @@ $Sbx = @{
     Main   = 'C:\Temp\appgw-sbx\main'
     Branch = 'C:\Temp\appgw-sbx\branch'
     Logs   = 'C:\Temp\appgw-sbx\logs'
-    Sub    = ''
+    Sub    = 'ba19e6ca-9953-43f0-84b4-fbfa087f2958'
     Rg     = 'appgwrepro-sbx-group'
     Kv     = 'appgwrepro-kv-65144'
-    Ident  = 'craftrt-appgw-ident-qa-westus2'
+    Ident  = 'informrealtime-appgw-ident-qa-westus2'
 }
 $env:ARM_SUBSCRIPTION_ID = $Sbx.Sub
 New-Item -ItemType Directory -Force $Sbx.Logs | Out-Null
@@ -37,14 +37,14 @@ function Invoke-SbxNative {
     param([string]$Exe, [string[]]$ArgList, [int[]]$OkCodes = @(0))
     Write-Host "> $Exe $($ArgList -join ' ')" -ForegroundColor DarkGray
     & $Exe @ArgList
-    if ($OkCodes -notcontains $LASTEXITCODE) { throw "$Exe exited with $LASTEXITCODE" }
-    return $LASTEXITCODE
+    $script:SbxRc = $LASTEXITCODE
+    if ($OkCodes -notcontains $script:SbxRc) { throw "$Exe exited with $script:SbxRc" }
 }
 
 function Set-SbxTfvars {
     param([string]$SourceDir)
     (Get-Content (Join-Path $SourceDir 'terraform-qa.tfvars') -Raw) `
-        -replace 'resource_group_name\s*=\s*"craftrt-qa-group"', "resource_group_name = `"$($Sbx.Rg)`"" `
+        -replace 'resource_group_name\s*=\s*"informrealtime-qa-group"', "resource_group_name = `"$($Sbx.Rg)`"" `
         -replace 'key_vault_name\s*=\s*"informrt-qa-kv"', "key_vault_name = `"$($Sbx.Kv)`"" |
         Set-Content (Join-Path $Sbx.Work 'sbx.tfvars')
     Select-String (Join-Path $Sbx.Work 'sbx.tfvars') -Pattern 'resource_group_name|key_vault_name' |
@@ -90,7 +90,7 @@ function Initialize-Sbx {
 function Invoke-SbxInit {
     Invoke-SbxStep 'init' {
         Push-Location $Sbx.Work
-        try { Invoke-SbxNative terraform @('init', '-reconfigure') | Out-Null } finally { Pop-Location }
+        try { Invoke-SbxNative terraform @('init', '-reconfigure') } finally { Pop-Location }
     }
 }
 
@@ -101,7 +101,7 @@ function Deploy-SbxIdentity {
         try {
             $a = @('apply', '-var-file=sbx.tfvars', '-target=azurerm_user_assigned_identity.appgw_ident')
             if ($AutoApprove) { $a += '-auto-approve' }
-            Invoke-SbxNative terraform $a | Out-Null
+            Invoke-SbxNative terraform $a
         } finally { Pop-Location }
     }
 }
@@ -112,7 +112,7 @@ function Grant-SbxKvAccess {
         if (-not $principal) { throw 'identity not found, run Deploy-SbxIdentity first' }
         Write-Host "principalId = $principal"
         Invoke-SbxNative az @('keyvault', 'set-policy', '--subscription', $Sbx.Sub, '-n', $Sbx.Kv, '--object-id', $principal,
-            '--secret-permissions', 'get', 'list', '--certificate-permissions', 'get', 'list', '-o', 'none') | Out-Null
+            '--secret-permissions', 'get', 'list', '--certificate-permissions', 'get', 'list', '-o', 'none')
         az keyvault show --subscription $Sbx.Sub -n $Sbx.Kv --query "properties.accessPolicies[].objectId" -o tsv
     }
 }
@@ -124,7 +124,7 @@ function Deploy-SbxMain {
         try {
             $a = @('apply', '-var-file=sbx.tfvars')
             if ($AutoApprove) { $a += '-auto-approve' }
-            Invoke-SbxNative terraform $a | Out-Null
+            Invoke-SbxNative terraform $a
         } finally { Pop-Location }
     }
 }
@@ -133,8 +133,8 @@ function Test-SbxMainClean {
     Invoke-SbxStep 'plan-main' {
         Push-Location $Sbx.Work
         try {
-            $rc = Invoke-SbxNative terraform @('plan', '-var-file=sbx.tfvars', '-detailed-exitcode') -OkCodes 0, 2
-            if ($rc -eq 0) { Write-Host 'CLEAN: main plans with no changes' -ForegroundColor Green }
+            Invoke-SbxNative terraform @('plan', '-var-file=sbx.tfvars', '-detailed-exitcode') -OkCodes 0, 2
+            if ($script:SbxRc -eq 0) { Write-Host 'CLEAN: main plans with no changes' -ForegroundColor Green }
             else { Write-Host 'NOT CLEAN: main shows changes against its own apply (see log)' -ForegroundColor Yellow }
         } finally { Pop-Location }
     }
@@ -145,7 +145,7 @@ function Switch-SbxToBranch {
         Copy-Item (Join-Path $Sbx.Branch '*') $Sbx.Work -Recurse -Force
         Set-SbxTfvars $Sbx.Branch
         Push-Location $Sbx.Work
-        try { Invoke-SbxNative terraform @('init', '-reconfigure') | Out-Null } finally { Pop-Location }
+        try { Invoke-SbxNative terraform @('init', '-reconfigure') } finally { Pop-Location }
     }
 }
 
@@ -194,7 +194,7 @@ function Get-SbxBranchPlan {
     Invoke-SbxStep 'plan-branch' {
         Push-Location $Sbx.Work
         try {
-            Invoke-SbxNative terraform @('plan', '-var-file=sbx.tfvars', '-out=tfplan') | Tee-Object (Join-Path $Sbx.Work 'plan.txt') | Out-Null
+            Invoke-SbxNative terraform @('plan', '-var-file=sbx.tfvars', '-out=tfplan')
             terraform show -json tfplan | Out-File (Join-Path $Sbx.Work 'plan.json') -Encoding utf8
         } finally { Pop-Location }
     }
