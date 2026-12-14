@@ -39,6 +39,8 @@ async function main() {
       const body = args.file
         ? fs.readFileSync(args.file, "utf8")
         : args.message ?? `MQ test message to ${queue} at ${new Date().toISOString()}`;
+      console.log(`\n>>> Sending to ${queue} (${Buffer.byteLength(body, "utf8")} bytes):`);
+      console.log(body);
       try {
         const msgId = await putMessage(hConn, queue, body);
         const idHex = msgId.toString("hex");

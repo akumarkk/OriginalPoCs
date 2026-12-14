@@ -71,6 +71,39 @@ async function browseByMsgId(hConn, queue, msgId, waitMs = 3000) {
   }
 }
 
+// Reads up to `max` messages. consume=false browses (messages stay on the queue); consume=true removes them.
+async function getMessages(hConn, queue, { max = 10, waitMs = 3000, consume = false } = {}) {
+  const hObj = await openQueue(hConn, queue, consume ? MQC.MQOO_INPUT_AS_Q_DEF : MQC.MQOO_BROWSE);
+  const messages = [];
+  try {
+    const buf = Buffer.alloc(4 * 1024 * 1024);
+    for (let i = 0; i < max; i++) {
+      const mqmd = new mq.MQMD();
+      const gmo = new mq.MQGMO();
+      const next = consume ? 0 : i === 0 ? MQC.MQGMO_BROWSE_FIRST : MQC.MQGMO_BROWSE_NEXT;
+      gmo.Options = next | MQC.MQGMO_NO_SYNCPOINT | MQC.MQGMO_WAIT | MQC.MQGMO_CONVERT;
+      gmo.WaitInterval = waitMs;
+      let len;
+      try {
+        len = mq.GetSync(hObj, mqmd, gmo, buf);
+      } catch (err) {
+        if (err.mqrc === MQC.MQRC_NO_MSG_AVAILABLE) break;
+        throw err;
+      }
+      messages.push({
+        msgId: Buffer.from(mqmd.MsgId).toString("hex"),
+        format: (mqmd.Format || "").trim(),
+        putDate: mqmd.PutDate,
+        putTime: mqmd.PutTime,
+        body: buf.toString("utf8", 0, len),
+      });
+    }
+  } finally {
+    await mq.ClosePromise(hObj, 0);
+  }
+  return messages;
+}
+
 async function disconnect(hConn) {
   await mq.DiscPromise(hConn);
 }
@@ -79,4 +112,4 @@ function describeError(err) {
   return err.mqrcstr ? `${err.message} (${err.mqrcstr}, mqrc=${err.mqrc})` : err.message;
 }
 
-module.exports = { connect, putMessage, browseByMsgId, disconnect, describeError };
+module.exports = { connect, putMessage, browseByMsgId, getMessages, disconnect, describeError };
