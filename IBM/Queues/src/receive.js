@@ -11,12 +11,17 @@ function parseArgs(argv) {
     else if (a === "--max" || a === "-n") args.max = parseInt(argv[++i], 10);
     else if (a === "--wait" || a === "-w") args.waitMs = parseInt(argv[++i], 10) * 1000;
     else if (a === "--consume") args.consume = true;
+    else if (a === "--latest") args.last = 1;
+    else if (a === "--last" || a === "-l") args.last = parseInt(argv[++i], 10);
+    else if (a === "--contains" || a === "-c") args.contains = argv[++i];
     else if (a === "--out" || a === "-o") args.out = argv[++i];
     else if (a === "--list") args.list = true;
     else throw new Error(`Unknown argument: ${a}`);
   }
   if (!Number.isInteger(args.max) || args.max < 1) throw new Error("--max must be a positive integer");
   if (!Number.isInteger(args.waitMs) || args.waitMs < 0) throw new Error("--wait must be a non-negative number of seconds");
+  if (args.last !== undefined && (!Number.isInteger(args.last) || args.last < 1)) throw new Error("--last must be a positive integer");
+  if (args.consume && (args.contains || args.last)) throw new Error("--latest/--last/--contains only work in browse mode (not with --consume)");
   return args;
 }
 

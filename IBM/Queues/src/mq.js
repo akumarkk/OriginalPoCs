@@ -71,13 +71,19 @@ async function browseByMsgId(hConn, queue, msgId, waitMs = 3000) {
   }
 }
 
-// Reads up to `max` messages. consume=false browses (messages stay on the queue); consume=true removes them.
-async function getMessages(hConn, queue, { max = 10, waitMs = 3000, consume = false } = {}) {
+// Reads messages. consume=false browses (messages stay on the queue); consume=true removes them.
+// Browse is oldest-first. `contains` keeps only messages whose body includes the text, and `last` keeps
+// only the newest N; both scan the whole queue (up to SCAN_LIMIT) instead of stopping after `max`.
+const SCAN_LIMIT = 50000;
+
+async function getMessages(hConn, queue, { max = 10, waitMs = 3000, consume = false, contains = null, last = 0 } = {}) {
   const hObj = await openQueue(hConn, queue, consume ? MQC.MQOO_INPUT_AS_Q_DEF : MQC.MQOO_BROWSE);
   const messages = [];
+  const fullScan = !consume && (contains || last > 0);
+  const limit = fullScan ? SCAN_LIMIT : max;
   try {
     const buf = Buffer.alloc(4 * 1024 * 1024);
-    for (let i = 0; i < max; i++) {
+    for (let i = 0; i < limit; i++) {
       const mqmd = new mq.MQMD();
       const gmo = new mq.MQGMO();
       const next = consume ? 0 : i === 0 ? MQC.MQGMO_BROWSE_FIRST : MQC.MQGMO_BROWSE_NEXT;
@@ -90,13 +96,19 @@ async function getMessages(hConn, queue, { max = 10, waitMs = 3000, consume = fa
         if (err.mqrc === MQC.MQRC_NO_MSG_AVAILABLE) break;
         throw err;
       }
+      const body = buf.toString("utf8", 0, len);
+      if (fullScan && contains && !body.includes(contains)) continue;
       messages.push({
         msgId: Buffer.from(mqmd.MsgId).toString("hex"),
         format: (mqmd.Format || "").trim(),
         putDate: mqmd.PutDate,
         putTime: mqmd.PutTime,
-        body: buf.toString("utf8", 0, len),
+        body,
       });
+      if (fullScan) {
+        if (last > 0 && messages.length > last) messages.shift();
+        else if (last === 0 && messages.length >= max) break;
+      }
     }
   } finally {
     await mq.ClosePromise(hObj, 0);
